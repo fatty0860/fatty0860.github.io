@@ -1,0 +1,318 @@
+.explorer-page {
+  padding-top: 2.5rem;
+  padding-bottom: 2.5rem;
+}
+
+.explorer-page h1 {
+  font-size: 2rem;
+  margin-bottom: 0.5rem;
+}
+
+.explorer-page .subtitle {
+  margin-bottom: 1.5rem;
+}
+
+code {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0 0.3em;
+  font-size: 0.9em;
+}
+
+/* 按鈕 */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.4rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn:hover {
+  border-color: var(--muted);
+}
+
+.btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.btn-primary:hover {
+  filter: brightness(1.1);
+}
+
+.btn-danger {
+  color: #cf222e;
+}
+
+.btn-sm {
+  padding: 0.2rem 0.6rem;
+  font-size: 0.8rem;
+}
+
+/* 沒有 Token 時隱藏寫入功能 */
+body:not(.can-write) .write-only {
+  display: none;
+}
+
+/* Token 面板 */
+.token-panel {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-bottom: 1.25rem;
+  background: var(--surface);
+}
+
+.token-panel summary {
+  cursor: pointer;
+  padding: 0.75rem 1rem;
+  font-weight: 600;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.token-status {
+  font-weight: 400;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.token-status.ok {
+  color: #1a7f37;
+}
+
+.token-body {
+  padding: 0 1rem 1rem;
+}
+
+.token-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0.75rem 0;
+}
+
+.token-form input[type="password"] {
+  flex: 1 1 260px;
+  padding: 0.45rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+.remember {
+  font-size: 0.85rem;
+  color: var(--muted);
+  display: inline-flex;
+  gap: 0.3rem;
+  align-items: center;
+}
+
+.hint {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.hint.warn {
+  color: #9a6700;
+}
+
+/* 工具列 */
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.toolbar-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.breadcrumb button {
+  background: none;
+  border: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+
+.breadcrumb button:hover {
+  text-decoration: underline;
+}
+
+.breadcrumb .sep {
+  color: var(--muted);
+}
+
+.breadcrumb .current {
+  font-weight: 600;
+}
+
+/* 檔案列表 */
+.explorer {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  min-height: 160px;
+}
+
+.file-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.file-table th,
+.file-table td {
+  padding: 0.55rem 1rem;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+}
+
+.file-table th {
+  background: var(--surface);
+  font-size: 0.85rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.file-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.file-table tbody tr:hover {
+  background: var(--surface);
+}
+
+.col-size {
+  width: 110px;
+  color: var(--muted);
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
+.col-actions {
+  width: 150px;
+  text-align: right !important;
+  white-space: nowrap;
+}
+
+.col-actions .btn + .btn {
+  margin-left: 0.35rem;
+}
+
+.name-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  background: none;
+  border: none;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+  padding: 0;
+  word-break: break-all;
+}
+
+.name-btn:hover span:last-child {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.row-dir .name-btn {
+  font-weight: 600;
+}
+
+.icon {
+  width: 1.4em;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.loading,
+.empty {
+  padding: 2rem 1rem;
+  text-align: center;
+  color: var(--muted);
+}
+
+/* 拖曳上傳 */
+.drop-overlay {
+  display: none;
+  position: absolute;
+  inset: 0;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  border: 2px dashed var(--accent);
+  border-radius: 8px;
+  color: var(--accent);
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.explorer.dragging .drop-overlay {
+  display: flex;
+}
+
+/* 狀態訊息 */
+.status-log {
+  list-style: none;
+  margin-top: 1rem;
+  font-size: 0.85rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.status-log li {
+  padding: 0.2rem 0;
+  color: var(--muted);
+}
+
+.status-log .status-success {
+  color: #1a7f37;
+}
+
+.status-log .status-error {
+  color: #cf222e;
+}
+
+@media (max-width: 560px) {
+  .col-size {
+    display: none;
+  }
+
+  .file-table th,
+  .file-table td {
+    padding: 0.5rem 0.6rem;
+  }
+}

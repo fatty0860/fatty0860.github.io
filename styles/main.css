@@ -97,6 +97,24 @@ a:hover {
   font-size: 1.125rem;
 }
 
+.hero-actions {
+  margin-top: 1.5rem;
+}
+
+.hero-link {
+  display: inline-block;
+  padding: 0.55rem 1.1rem;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  font-weight: 600;
+}
+
+.hero-link:hover {
+  background: var(--accent);
+  color: #fff;
+  text-decoration: none;
+}
+
 .section {
   padding: 2.5rem 1.25rem;
   border-top: 1px solid var(--border);

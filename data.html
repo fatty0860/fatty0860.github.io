@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="fatty0860 的檔案總管">
+  <title>檔案總管 | fatty0860</title>
+  <link rel="stylesheet" href="styles/main.css">
+  <link rel="stylesheet" href="styles/data.css">
+</head>
+<body>
+  <header class="site-header">
+    <nav class="nav container">
+      <a href="index.html" class="logo">fatty0860</a>
+      <ul class="nav-links">
+        <li><a href="index.html">首頁</a></li>
+        <li><a href="data.html" aria-current="page">檔案總管</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <main class="container explorer-page">
+    <h1>檔案總管</h1>
+    <p class="subtitle">瀏覽、下載與上傳 repository 中 <code>data/</code> 目錄的檔案。</p>
+
+    <!-- GitHub Token 設定 -->
+    <details class="token-panel" id="tokenPanel">
+      <summary>
+        GitHub 授權設定
+        <span class="token-status" id="tokenStatus">未登入（僅可瀏覽與下載）</span>
+      </summary>
+      <div class="token-body">
+        <p class="hint">
+          上傳與刪除需要 GitHub Personal Access Token。建議建立
+          <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">Fine-grained token</a>，
+          只授權 <code>fatty0860.github.io</code> 這個 repository，並給予 <strong>Contents：Read and write</strong> 權限。
+        </p>
+        <form id="tokenForm" class="token-form">
+          <input type="password" id="tokenInput" placeholder="github_pat_xxx..." autocomplete="off" required>
+          <label class="remember">
+            <input type="checkbox" id="rememberToken"> 記住在此瀏覽器
+          </label>
+          <button type="submit" class="btn btn-primary">儲存</button>
+          <button type="button" class="btn" id="clearToken">清除</button>
+        </form>
+        <p class="hint warn">Token 只會存在你的瀏覽器中（不勾選「記住」時僅保留到關閉分頁），請勿在公用電腦上勾選記住。</p>
+      </div>
+    </details>
+
+    <!-- 工具列 -->
+    <div class="toolbar">
+      <nav class="breadcrumb" id="breadcrumb" aria-label="目前路徑"></nav>
+      <div class="toolbar-actions">
+        <button type="button" class="btn" id="refreshBtn" title="重新整理">⟳ 重新整理</button>
+        <label class="btn btn-primary" id="uploadLabel">
+          ⬆ 上傳檔案
+          <input type="file" id="fileInput" multiple hidden>
+        </label>
+      </div>
+    </div>
+
+    <!-- 檔案列表 -->
+    <section class="explorer" id="dropZone">
+      <table class="file-table">
+        <thead>
+          <tr>
+            <th class="col-name">名稱</th>
+            <th class="col-size">大小</th>
+            <th class="col-actions">操作</th>
+          </tr>
+        </thead>
+        <tbody id="fileList"></tbody>
+      </table>
+      <div class="empty" id="emptyState" hidden>此目錄沒有檔案，拖曳檔案到這裡即可上傳。</div>
+      <div class="drop-overlay" id="dropOverlay">放開以上傳到目前目錄</div>
+    </section>
+
+    <!-- 狀態訊息 -->
+    <ul class="status-log" id="statusLog" aria-live="polite"></ul>
+  </main>
+
+  <footer class="site-footer container">
+    <p>&copy; <span id="year"></span> fatty0860. All rights reserved.</p>
+  </footer>
+
+  <script src="scripts/main.js"></script>
+  <script src="scripts/data.js"></script>
+</body>
+</html>
