@@ -1,7 +1,7 @@
 /**
  * 檔案總管：透過 GitHub REST API 操作 repository 中的 data/ 目錄。
- * - 瀏覽／下載：公開 repository 無需授權
- * - 上傳／刪除：需要具有 Contents 寫入權限的 Personal Access Token
+ * - 瀏覽：公開 repository 無需授權
+ * - 下載／上傳／刪除：需要具有 Contents 寫入權限的 Personal Access Token
  */
 (() => {
   "use strict";
@@ -25,6 +25,8 @@
     emptyState: $("emptyState"),
     fileInput: $("fileInput"),
     refreshBtn: $("refreshBtn"),
+    deleteSelectedBtn: $("deleteSelectedBtn"),
+    selectAllCheckbox: $("selectAllCheckbox"),
     dropZone: $("dropZone"),
     statusLog: $("statusLog"),
     tokenForm: $("tokenForm"),
@@ -37,6 +39,8 @@
 
   let currentPath = CONFIG.rootDir;
   let currentItems = [];
+  const selectedPaths = new Set();
+  let isDeleting = false;
 
   /* ---------- Token 管理 ---------- */
 
@@ -52,7 +56,7 @@
 
   function updateTokenStatus() {
     const loggedIn = Boolean(getToken());
-    els.tokenStatus.textContent = loggedIn ? "已設定 Token（可上傳與刪除）" : "未登入（僅可瀏覽與下載）";
+    els.tokenStatus.textContent = loggedIn ? "已設定 Token（可下載、上傳與刪除）" : "未登入（僅可瀏覽）";
     els.tokenStatus.classList.toggle("ok", loggedIn);
     document.body.classList.toggle("can-write", loggedIn);
   }
@@ -158,6 +162,33 @@
     });
   }
 
+  function getVisibleItems() {
+    return currentItems
+      .filter((it) => !CONFIG.hiddenFiles.includes(it.name))
+      .sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name, "zh-Hant") : a.type === "dir" ? -1 : 1));
+  }
+
+  function getSelectableFiles() {
+    return getVisibleItems().filter((it) => it.type === "file");
+  }
+
+  function updateSelectionUI() {
+    const selectableFiles = getSelectableFiles();
+    const validPaths = new Set(selectableFiles.map((it) => it.path));
+    for (const path of selectedPaths) {
+      if (!validPaths.has(path)) selectedPaths.delete(path);
+    }
+
+    const count = selectedPaths.size;
+    els.deleteSelectedBtn.disabled = isDeleting || count === 0;
+    els.deleteSelectedBtn.textContent = count > 0 ? `🗑 刪除所選 (${count})` : "🗑 刪除所選";
+
+    const total = selectableFiles.length;
+    els.selectAllCheckbox.disabled = isDeleting || total === 0;
+    els.selectAllCheckbox.checked = total > 0 && count === total;
+    els.selectAllCheckbox.indeterminate = count > 0 && count < total;
+  }
+
   function renderList() {
     els.fileList.innerHTML = "";
 
@@ -166,17 +197,35 @@
       els.fileList.append(buildRow({ name: "..", type: "dir", path: parent, isParent: true }));
     }
 
-    const items = currentItems
-      .filter((it) => !CONFIG.hiddenFiles.includes(it.name))
-      .sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name, "zh-Hant") : a.type === "dir" ? -1 : 1));
-
+    const items = getVisibleItems();
     items.forEach((item) => els.fileList.append(buildRow(item)));
     els.emptyState.hidden = items.length > 0;
+    updateSelectionUI();
   }
 
   function buildRow(item) {
     const tr = document.createElement("tr");
     tr.className = item.type === "dir" ? "row-dir" : "row-file";
+
+    const checkTd = document.createElement("td");
+    checkTd.className = "col-check write-only";
+    if (item.type === "file") {
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.className = "row-checkbox";
+      checkbox.dataset.path = item.path;
+      checkbox.checked = selectedPaths.has(item.path);
+      checkbox.setAttribute("aria-label", `選取 ${item.name}`);
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked) {
+          selectedPaths.add(item.path);
+        } else {
+          selectedPaths.delete(item.path);
+        }
+        updateSelectionUI();
+      });
+      checkTd.append(checkbox);
+    }
 
     const nameTd = document.createElement("td");
     nameTd.className = "col-name";
@@ -197,11 +246,11 @@
     sizeTd.textContent = item.type === "dir" ? "—" : formatSize(item.size);
 
     const actionTd = document.createElement("td");
-    actionTd.className = "col-actions";
+    actionTd.className = "col-actions write-only";
     if (item.type === "file") {
       const dl = document.createElement("button");
       dl.type = "button";
-      dl.className = "btn btn-sm";
+      dl.className = "btn btn-sm write-only";
       dl.textContent = "下載";
       dl.addEventListener("click", () => downloadFile(item));
 
@@ -214,7 +263,7 @@
       actionTd.append(dl, del);
     }
 
-    tr.append(nameTd, sizeTd, actionTd);
+    tr.append(checkTd, nameTd, sizeTd, actionTd);
     return tr;
   }
 
@@ -222,9 +271,11 @@
 
   async function navigate(path) {
     currentPath = path;
+    selectedPaths.clear();
     renderBreadcrumb();
-    els.fileList.innerHTML = `<tr><td colspan="3" class="loading">載入中…</td></tr>`;
+    els.fileList.innerHTML = `<tr><td colspan="4" class="loading">載入中…</td></tr>`;
     els.emptyState.hidden = true;
+    updateSelectionUI();
     try {
       const data = await api(path);
       currentItems = Array.isArray(data) ? data : [];
@@ -242,26 +293,25 @@
   }
 
   async function downloadFile(item) {
+    if (!getToken()) {
+      log("請先在「GitHub 授權設定」中輸入 Token 才能下載。", "error");
+      els.tokenPanel.open = true;
+      els.tokenInput.focus();
+      return;
+    }
     log(`開始下載 ${item.name}…`);
     try {
-      let blob;
-      if (item.download_url && !getToken()) {
-        const res = await fetch(item.download_url, { cache: "no-store" });
-        if (!res.ok) throw new Error(`${res.status}`);
-        blob = await res.blob();
-      } else {
-        // 使用 raw 媒體類型，支援私有 repository 與較大檔案
-        const token = getToken();
-        const res = await fetch(`${API_BASE}/${encodePath(item.path)}?ref=${CONFIG.branch}`, {
-          cache: "no-store",
-          headers: {
-            Accept: "application/vnd.github.raw",
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-        });
-        if (!res.ok) throw new Error(`${res.status}`);
-        blob = await res.blob();
-      }
+      // 使用 raw 媒體類型，支援私有 repository 與較大檔案
+      const token = getToken();
+      const res = await fetch(`${API_BASE}/${encodePath(item.path)}?ref=${CONFIG.branch}`, {
+        cache: "no-store",
+        headers: {
+          Accept: "application/vnd.github.raw",
+          Authorization: `Bearer ${token}`,
+        },
+      });
+      if (!res.ok) throw new Error(`${res.status}`);
+      const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -342,6 +392,59 @@
     }
   }
 
+  async function deleteSelectedFiles() {
+    if (isDeleting) return;
+    if (!getToken()) {
+      log("請先在「GitHub 授權設定」中輸入 Token 才能刪除。", "error");
+      els.tokenPanel.open = true;
+      els.tokenInput.focus();
+      return;
+    }
+
+    const targets = getSelectableFiles().filter((it) => selectedPaths.has(it.path));
+    if (!targets.length) return;
+
+    const previewNames = targets.slice(0, 5).map((it) => `• ${it.name}`);
+    if (targets.length > 5) previewNames.push(`…等共 ${targets.length} 個檔案`);
+    const confirmed = confirm(
+      `確定要刪除以下 ${targets.length} 個檔案嗎？\n\n${previewNames.join("\n")}\n\n此操作會逐一在 repository 產生 commit。`
+    );
+    if (!confirmed) return;
+
+    isDeleting = true;
+    updateSelectionUI();
+
+    let successCount = 0;
+    let failCount = 0;
+    // 循序呼叫 DELETE，避免同時更新同一分支產生 409 conflict
+    for (const item of targets) {
+      log(`刪除中（${successCount + failCount + 1}/${targets.length}）：${item.name}…`);
+      try {
+        await api(item.path, {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            message: `Delete ${item.path} via data.html`,
+            sha: item.sha,
+            branch: CONFIG.branch,
+          }),
+        });
+        successCount++;
+        log(`已刪除 ${item.name}`, "success");
+      } catch (err) {
+        failCount++;
+        log(`刪除 ${item.name} 失敗：${err.message}`, "error");
+      }
+    }
+
+    isDeleting = false;
+    log(
+      `批次刪除完成：成功 ${successCount} 個${failCount ? `，失敗 ${failCount} 個` : ""}。`,
+      failCount ? "error" : "success"
+    );
+    await navigate(currentPath);
+  }
+
   /* ---------- 事件綁定 ---------- */
 
   els.tokenForm.addEventListener("submit", (e) => {
@@ -354,10 +457,24 @@
 
   els.clearToken.addEventListener("click", () => {
     setToken("", false);
+    selectedPaths.clear();
+    updateSelectionUI();
     log("已清除 Token");
   });
 
   els.refreshBtn.addEventListener("click", () => navigate(currentPath));
+  els.deleteSelectedBtn.addEventListener("click", deleteSelectedFiles);
+  els.selectAllCheckbox.addEventListener("change", () => {
+    const checked = els.selectAllCheckbox.checked;
+    selectedPaths.clear();
+    if (checked) {
+      getSelectableFiles().forEach((it) => selectedPaths.add(it.path));
+    }
+    els.fileList.querySelectorAll(".row-checkbox").forEach((cb) => {
+      cb.checked = checked;
+    });
+    updateSelectionUI();
+  });
   els.fileInput.addEventListener("change", (e) => uploadFiles(e.target.files));
 
   let dragDepth = 0;

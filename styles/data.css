@@ -36,8 +36,13 @@ code {
   white-space: nowrap;
 }
 
-.btn:hover {
+.btn:hover:not(:disabled) {
   border-color: var(--muted);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .btn-primary {
@@ -211,6 +216,19 @@ body:not(.can-write) .write-only {
   background: var(--surface);
 }
 
+.col-check {
+  width: 40px;
+  text-align: center !important;
+  padding-right: 0.25rem !important;
+}
+
+.col-check input[type="checkbox"] {
+  width: 1rem;
+  height: 1rem;
+  cursor: pointer;
+  vertical-align: middle;
+}
+
 .col-size {
   width: 110px;
   color: var(--muted);
@@ -309,6 +327,10 @@ body:not(.can-write) .write-only {
 @media (max-width: 560px) {
   .col-size {
     display: none;
+  }
+
+  .col-check {
+    width: 34px;
   }
 
   .file-table th,

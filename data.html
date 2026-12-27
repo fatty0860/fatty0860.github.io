@@ -27,11 +27,11 @@
     <details class="token-panel" id="tokenPanel">
       <summary>
         GitHub 授權設定
-        <span class="token-status" id="tokenStatus">未登入（僅可瀏覽與下載）</span>
+        <span class="token-status" id="tokenStatus">未登入（僅可瀏覽）</span>
       </summary>
       <div class="token-body">
         <p class="hint">
-          上傳與刪除需要 GitHub Personal Access Token。建議建立
+          下載、上傳與刪除需要 GitHub Personal Access Token。建議建立
           <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">Fine-grained token</a>，
           只授權 <code>fatty0860.github.io</code> 這個 repository，並給予 <strong>Contents：Read and write</strong> 權限。
         </p>
@@ -52,6 +52,7 @@
       <nav class="breadcrumb" id="breadcrumb" aria-label="目前路徑"></nav>
       <div class="toolbar-actions">
         <button type="button" class="btn" id="refreshBtn" title="重新整理">⟳ 重新整理</button>
+        <button type="button" class="btn btn-danger write-only" id="deleteSelectedBtn" disabled>🗑 刪除所選</button>
         <label class="btn btn-primary" id="uploadLabel">
           ⬆ 上傳檔案
           <input type="file" id="fileInput" multiple hidden>
@@ -64,9 +65,12 @@
       <table class="file-table">
         <thead>
           <tr>
+            <th class="col-check write-only">
+              <input type="checkbox" id="selectAllCheckbox" aria-label="全選檔案" title="全選檔案">
+            </th>
             <th class="col-name">名稱</th>
             <th class="col-size">大小</th>
-            <th class="col-actions">操作</th>
+            <th class="col-actions write-only">操作</th>
           </tr>
         </thead>
         <tbody id="fileList"></tbody>
