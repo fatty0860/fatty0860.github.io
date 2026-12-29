@@ -301,6 +301,19 @@ body:not(.can-write) .write-only {
   display: flex;
 }
 
+/* 傳輸進度 */
+.transfer-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 1rem;
+  font-size: 0.9rem;
+}
+
+.transfer-bar[hidden] {
+  display: none;
+}
+
 /* 狀態訊息 */
 .status-log {
   list-style: none;

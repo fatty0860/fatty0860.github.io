@@ -62,7 +62,12 @@ GitHub Pages 只能提供靜態網頁，無法接收上傳。`data.html` 是在�
 
 ### 限制與注意事項
 
-- 單一檔案上傳上限為 **50MB**（可在 `scripts/data.js` 的 `CONFIG.maxUploadBytes` 調整，GitHub API 上限約 100MB）。
+- 單一檔案直接上傳上限為 **95MB**（`scripts/data.js` 的 `CONFIG.maxUploadBytes`；GitHub API 上限約 100MB）。
+- 超過 95MB、至 **500MB** 的檔案會**自動拆成每塊 50MB**（`<檔名>.part001`、`.part002`…），全部上傳成功後才寫入 `<檔名>.manifest.json`（含每塊大小與 SHA-256）。列表會把整組顯示成一列「檔名（N 塊）」，刪除時整組一併刪除。
+- 拆檔的檔案需在 `data.html` 下載，網頁會依序抓取分塊、逐塊校驗後自動合併。Chrome／Edge 會先詢問存檔位置並串流寫入磁碟；其他瀏覽器在記憶體合併，超過 300MB 會先警告。
+- 拆檔上傳中途失敗時不會寫入 manifest，已上傳的分塊會顯示為「（殘留分塊）」，只能刪除，請刪除後重新上傳。
+- 分塊檔案仍在公開的 `data/` 目錄中，任何人都可直接下載各分塊自行合併；拆檔**不是**存取控管。
+- 每個大檔會永久佔用 repository 容量（刪除後 git 歷史仍保留），GitHub Pages 站台建議 repository 保持在 1GB 以內。
 - 上傳後檔案會立即出現在列表中；若要透過 `https://fatty0860.github.io/data/<檔名>` 直接存取，需等待 GitHub Pages 重新部署（約 1 分鐘）。
 - 上傳後本地 repository 會落後遠端，修改程式碼前請先執行 `git pull`。
 - 本 repository 為公開狀態，`data/` 中的檔案**任何人都可以瀏覽與下載**，請勿上傳機密資料。
@@ -76,6 +81,8 @@ GitHub Pages 只能提供靜態網頁，無法接收上傳。`data.html` 是在�
 | `403` / `404`（上傳時） | Token 未授權此 repository，或 Contents 權限不是 Read and write |
 | `403 API rate limit exceeded` | 未登入時的請求次數已用完，設定 Token 或稍後再試 |
 | 找不到目錄 `data` | repository 尚未推送，或 `data/` 目錄不存在 |
+| 上傳失敗，訊息含「可能因超過 API 請求大小上限」 | 單檔 base64 後超過 API 請求大小，可調低 `CONFIG.maxUploadBytes`／`chunkBytes` |
+| 下載時「缺少分塊」或「SHA-256 校驗失敗」 | 分塊遺失或內容不符，請刪除該檔案後重新上傳 |
 
 ## 本地預覽
 

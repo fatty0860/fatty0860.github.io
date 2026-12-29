@@ -12,7 +12,11 @@
     branch: "main",
     rootDir: "data",
     hiddenFiles: [".gitkeep"],
-    maxUploadBytes: 50 * 1024 * 1024, // GitHub Contents API 上限約 100MB，保守設定 50MB
+    maxUploadBytes: 95 * 1024 * 1024, // 單檔直接上傳上限（GitHub Contents API 上限約 100MB，保守設定 95MB）
+    chunkBytes: 50 * 1024 * 1024, // 超過單檔上限時，每塊大小（base64 後約 67MB）
+    maxTotalBytes: 500 * 1024 * 1024, // 拆檔上傳的整檔上限
+    memoryWarnBytes: 300 * 1024 * 1024, // 不支援串流寫入時，超過此大小先警告
+    maxRetries: 3, // 單次請求失敗的自動重試次數
   };
 
   const API_BASE = `https://api.github.com/repos/${CONFIG.owner}/${CONFIG.repo}/contents`;
@@ -35,6 +39,9 @@
     clearToken: $("clearToken"),
     tokenStatus: $("tokenStatus"),
     tokenPanel: $("tokenPanel"),
+    transferBar: $("transferBar"),
+    transferText: $("transferText"),
+    transferCancel: $("transferCancel"),
   };
 
   let currentPath = CONFIG.rootDir;
@@ -134,6 +141,178 @@
     });
   }
 
+  /* ---------- 傳輸輔助（拆檔上傳／合併下載） ---------- */
+
+  let activeController = null; // 目前進行中的傳輸；非 null 代表忙碌中
+
+  function beginTransfer() {
+    activeController = new AbortController();
+    els.transferBar.hidden = false;
+    return activeController;
+  }
+
+  function setTransfer(text) {
+    els.transferText.textContent = text;
+  }
+
+  function endTransfer() {
+    activeController = null;
+    els.transferBar.hidden = true;
+    els.transferText.textContent = "";
+  }
+
+  function abortError() {
+    const err = new Error("已取消");
+    err.name = "AbortError";
+    return err;
+  }
+
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  async function sha256Hex(buffer) {
+    const digest = await crypto.subtle.digest("SHA-256", buffer);
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  function textToBase64(text) {
+    const bytes = new TextEncoder().encode(text);
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(binary);
+  }
+
+  function isRetryable(err) {
+    if (err.name === "AbortError") return false;
+    if (err.status === undefined) return true; // 網路錯誤
+    if (err.status === 409 || err.status === 429 || err.status >= 500) return true;
+    return err.status === 403 && /rate limit|abuse/i.test(err.message);
+  }
+
+  async function withRetry(fn, signal) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await fn(attempt);
+      } catch (err) {
+        if (attempt >= CONFIG.maxRetries || !isRetryable(err)) throw err;
+        log(`請求失敗（${err.message}），第 ${attempt + 1}/${CONFIG.maxRetries} 次重試…`, "error");
+        await sleep(1000 * 2 ** attempt);
+        if (signal && signal.aborted) throw abortError();
+      }
+    }
+  }
+
+  async function getRemoteSha(path) {
+    try {
+      return (await api(path)).sha;
+    } catch (err) {
+      if (err.status === 404) return undefined;
+      throw err;
+    }
+  }
+
+  // 寫入單一檔案；重試時重新取得最新 sha，避免上一次其實已成功造成 422/409
+  function putContent(path, base64, message, knownSha, signal) {
+    return withRetry(async (attempt) => {
+      const sha = attempt === 0 ? knownSha : await getRemoteSha(path);
+      const body = { message, content: base64, branch: CONFIG.branch };
+      if (sha) body.sha = sha;
+      return api(path, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal,
+      });
+    }, signal);
+  }
+
+  function fetchRaw(path, signal) {
+    return withRetry(async () => {
+      const res = await fetch(`${API_BASE}/${encodePath(path)}?ref=${CONFIG.branch}`, {
+        cache: "no-store",
+        signal,
+        headers: {
+          Accept: "application/vnd.github.raw",
+          Authorization: `Bearer ${getToken()}`,
+        },
+      });
+      if (!res.ok) {
+        const error = new Error(`${res.status}`);
+        error.status = res.status;
+        throw error;
+      }
+      return res.arrayBuffer();
+    }, signal);
+  }
+
+  const partName = (name, index) => `${name}.part${String(index + 1).padStart(3, "0")}`;
+
+  // 將 manifest 與其分塊合併成單一列；沒有 manifest 的分塊視為殘留分塊
+  function groupChunked(items) {
+    const manifests = new Map();
+    const parts = new Map();
+    const rest = [];
+    for (const it of items) {
+      if (it.type === "file") {
+        let m = /^(.+)\.manifest\.json$/.exec(it.name);
+        if (m) {
+          manifests.set(m[1], it);
+          continue;
+        }
+        m = /^(.+)\.part(\d{3})$/.exec(it.name);
+        if (m) {
+          if (!parts.has(m[1])) parts.set(m[1], []);
+          parts.get(m[1]).push(it);
+          continue;
+        }
+      }
+      rest.push(it);
+    }
+
+    const sumSize = (list) => list.reduce((s, p) => s + (p.size || 0), 0);
+    for (const [base, manifest] of manifests) {
+      const partItems = (parts.get(base) || []).sort((a, b) => a.name.localeCompare(b.name));
+      if (!partItems.length) {
+        rest.push(manifest); // 沒有分塊的 *.manifest.json 視為一般檔案
+        continue;
+      }
+      parts.delete(base);
+      rest.push({
+        type: "file",
+        kind: "chunked",
+        name: base,
+        path: manifest.path,
+        sha: manifest.sha,
+        size: sumSize(partItems),
+        partCount: partItems.length,
+        manifestItem: manifest,
+        partItems,
+        members: [manifest, ...partItems],
+      });
+    }
+    for (const [base, partItems] of parts) {
+      partItems.sort((a, b) => a.name.localeCompare(b.name));
+      rest.push({
+        type: "file",
+        kind: "orphan",
+        name: `${base}（殘留分塊）`,
+        path: partItems[0].path,
+        sha: partItems[0].sha,
+        size: sumSize(partItems),
+        partCount: partItems.length,
+        members: partItems,
+      });
+    }
+    return rest;
+  }
+
+  function displayName(item) {
+    if (item.kind === "chunked") return `${item.name}（${item.partCount} 塊）`;
+    if (item.kind === "orphan") return `${item.name} ${item.partCount} 塊`;
+    return item.name;
+  }
+
   /* ---------- 繪製畫面 ---------- */
 
   function renderBreadcrumb() {
@@ -163,8 +342,7 @@
   }
 
   function getVisibleItems() {
-    return currentItems
-      .filter((it) => !CONFIG.hiddenFiles.includes(it.name))
+    return groupChunked(currentItems.filter((it) => !CONFIG.hiddenFiles.includes(it.name)))
       .sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name, "zh-Hant") : a.type === "dir" ? -1 : 1));
   }
 
@@ -232,12 +410,13 @@
     const nameBtn = document.createElement("button");
     nameBtn.type = "button";
     nameBtn.className = "name-btn";
-    nameBtn.innerHTML = `<span class="icon">${item.isParent ? "↩️" : fileIcon(item)}</span>`;
+    const icon = item.isParent ? "↩️" : item.kind === "orphan" ? "⚠️" : fileIcon(item);
+    nameBtn.innerHTML = `<span class="icon">${icon}</span>`;
     const label = document.createElement("span");
-    label.textContent = item.isParent ? "上一層" : item.name;
+    label.textContent = item.isParent ? "上一層" : displayName(item);
     nameBtn.append(label);
     nameBtn.addEventListener("click", () =>
-      item.type === "dir" ? navigate(item.path) : downloadFile(item)
+      item.type === "dir" ? navigate(item.path) : downloadItem(item)
     );
     nameTd.append(nameBtn);
 
@@ -248,11 +427,14 @@
     const actionTd = document.createElement("td");
     actionTd.className = "col-actions write-only";
     if (item.type === "file") {
-      const dl = document.createElement("button");
-      dl.type = "button";
-      dl.className = "btn btn-sm write-only";
-      dl.textContent = "下載";
-      dl.addEventListener("click", () => downloadFile(item));
+      if (item.kind !== "orphan") {
+        const dl = document.createElement("button");
+        dl.type = "button";
+        dl.className = "btn btn-sm write-only";
+        dl.textContent = "下載";
+        dl.addEventListener("click", () => downloadItem(item));
+        actionTd.append(dl);
+      }
 
       const del = document.createElement("button");
       del.type = "button";
@@ -260,7 +442,7 @@
       del.textContent = "刪除";
       del.addEventListener("click", () => deleteFile(item));
 
-      actionTd.append(dl, del);
+      actionTd.append(del);
     }
 
     tr.append(checkTd, nameTd, sizeTd, actionTd);
@@ -290,6 +472,108 @@
       }
     }
     renderList();
+  }
+
+  function downloadItem(item) {
+    if (item.kind === "chunked") return downloadChunked(item);
+    if (item.kind === "orphan") {
+      log(`${item.name} 缺少 manifest，無法下載，請刪除殘留分塊後重新上傳。`, "error");
+      return Promise.resolve();
+    }
+    return downloadFile(item);
+  }
+
+  function saveBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+
+  async function downloadChunked(item) {
+    if (!getToken()) {
+      log("請先在「GitHub 授權設定」中輸入 Token 才能下載。", "error");
+      els.tokenPanel.open = true;
+      els.tokenInput.focus();
+      return;
+    }
+    if (activeController) {
+      log("已有上傳或下載進行中，請稍後再試。", "error");
+      return;
+    }
+
+    // showSaveFilePicker 需要使用者操作的短暫授權，必須在任何網路請求之前呼叫
+    let writable = null;
+    if (typeof window.showSaveFilePicker === "function") {
+      try {
+        const handle = await window.showSaveFilePicker({ suggestedName: item.name });
+        writable = await handle.createWritable();
+      } catch (err) {
+        if (err.name === "AbortError") {
+          log("已取消下載");
+          return;
+        }
+        log(`無法使用串流寫入，改用記憶體合併：${err.message}`);
+      }
+    }
+    if (!writable && item.size > CONFIG.memoryWarnBytes) {
+      const ok = confirm(
+        `「${item.name}」約 ${formatSize(item.size)}，此瀏覽器需在記憶體中合併，可能因記憶體不足而失敗（建議改用 Chrome 或 Edge）。是否繼續？`
+      );
+      if (!ok) return;
+    }
+
+    const controller = beginTransfer();
+    const { signal } = controller;
+    log(`開始下載 ${item.name}（${item.partCount} 塊）…`);
+    try {
+      setTransfer(`取得 manifest…`);
+      const manifest = JSON.parse(new TextDecoder().decode(await fetchRaw(item.manifestItem.path, signal)));
+      if (!Array.isArray(manifest.parts) || !manifest.parts.length) throw new Error("manifest 格式錯誤");
+
+      // 先確認分塊齊全且大小相符，再開始大量傳輸
+      const partMap = new Map(item.partItems.map((p) => [p.name, p]));
+      for (const p of manifest.parts) {
+        const found = partMap.get(p.name);
+        if (!found) throw new Error(`缺少分塊 ${p.name}`);
+        if (found.size !== p.size) throw new Error(`分塊 ${p.name} 大小與 manifest 不符`);
+      }
+
+      const chunks = [];
+      const total = manifest.parts.length;
+      for (let i = 0; i < total; i++) {
+        if (signal.aborted) throw abortError();
+        const p = manifest.parts[i];
+        setTransfer(`下載 ${item.name}：第 ${i + 1} / 共 ${total} 塊`);
+        const buf = await fetchRaw(partMap.get(p.name).path, signal);
+        if (buf.byteLength !== p.size) throw new Error(`分塊 ${p.name} 大小不符`);
+        if ((await sha256Hex(buf)) !== p.sha256) throw new Error(`分塊 ${p.name} SHA-256 校驗失敗`);
+        if (writable) await writable.write(buf);
+        else chunks.push(buf);
+      }
+
+      if (writable) {
+        await writable.close();
+        writable = null;
+      } else {
+        saveBlob(new Blob(chunks), manifest.name || item.name);
+      }
+      log(`已下載 ${item.name}（${formatSize(item.size)}，已通過校驗）`, "success");
+    } catch (err) {
+      if (writable) {
+        try {
+          await writable.abort();
+        } catch (_) { /* 忽略 */ }
+      }
+      if (err.name === "AbortError") log(`已取消下載 ${item.name}，已放棄未完成的檔案。`);
+      else log(`下載 ${item.name} 失敗：${err.message}`, "error");
+    } finally {
+      endTransfer();
+    }
   }
 
   async function downloadFile(item) {
@@ -336,55 +620,134 @@
       return;
     }
 
-    for (const file of files) {
-      if (file.size > CONFIG.maxUploadBytes) {
-        log(`${file.name} 超過 ${formatSize(CONFIG.maxUploadBytes)} 上限，已略過。`, "error");
-        continue;
-      }
-      const targetPath = `${currentPath}/${file.name}`;
-      const existing = currentItems.find((it) => it.name === file.name && it.type === "file");
-      if (existing && !confirm(`「${file.name}」已存在，是否覆蓋？`)) {
-        log(`已略過 ${file.name}`);
-        continue;
-      }
+    if (activeController) {
+      log("已有上傳或下載進行中，請稍後再試。", "error");
+      return;
+    }
 
-      log(`上傳中：${file.name}（${formatSize(file.size)}）…`);
-      try {
-        const content = await readAsBase64(file);
-        const body = {
-          message: `${existing ? "Update" : "Upload"} ${targetPath} via data.html`,
-          content,
-          branch: CONFIG.branch,
-        };
-        if (existing) body.sha = existing.sha;
-        await api(targetPath, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        });
-        log(`已上傳 ${file.name}`, "success");
-      } catch (err) {
-        const hint = err.status === 401 ? "（Token 無效或已過期）" : err.status === 403 || err.status === 404 ? "（請確認 Token 具有 Contents 寫入權限）" : "";
-        log(`上傳 ${file.name} 失敗：${err.message}${hint}`, "error");
+    const controller = beginTransfer();
+    const { signal } = controller;
+    try {
+      for (const file of files) {
+        if (signal.aborted) break;
+        if (file.size > CONFIG.maxTotalBytes) {
+          log(`${file.name} 超過整檔上限 ${formatSize(CONFIG.maxTotalBytes)}，已略過。`, "error");
+          continue;
+        }
+        const chunked = file.size > CONFIG.maxUploadBytes;
+        const existing = getVisibleItems().find((it) => it.name === file.name && it.type === "file");
+        if (existing && !confirm(`「${file.name}」已存在，是否覆蓋？`)) {
+          log(`已略過 ${file.name}`);
+          continue;
+        }
+        const oldMembers = existing ? existing.members || [existing] : [];
+        const shaByName = new Map(oldMembers.map((m) => [m.name, m.sha]));
+        const written = new Set();
+
+        log(`上傳中：${file.name}（${formatSize(file.size)}${chunked ? "，超過單檔上限，將自動拆成分塊" : ""}）…`);
+        try {
+          if (chunked) {
+            await uploadChunked(file, shaByName, written, signal);
+          } else {
+            setTransfer(`上傳 ${file.name}…`);
+            const targetPath = `${currentPath}/${file.name}`;
+            await putContent(
+              targetPath,
+              await readAsBase64(file),
+              `${existing ? "Update" : "Upload"} ${targetPath} via data.html`,
+              shaByName.get(file.name),
+              signal
+            );
+            written.add(file.name);
+          }
+          log(`已上傳 ${file.name}`, "success");
+        } catch (err) {
+          if (chunked) {
+            const done = written.size;
+            log(
+              `拆檔上傳 ${file.name} 失敗：${err.message}。已上傳 ${done} 塊，未寫入 manifest，這些分塊會顯示為「殘留分塊」，請在列表中刪除後再重試。`,
+              "error"
+            );
+          } else {
+            const hint = err.status === 401 ? "（Token 無效或已過期）" : err.status === 403 || err.status === 404 ? "（請確認 Token 具有 Contents 寫入權限）" : "";
+            const sizeHint = err.status === 401 ? "" : "（可能因超過 API 請求大小上限）";
+            log(`上傳 ${file.name} 失敗：${err.message}${hint}${sizeHint}`, "error");
+          }
+          continue;
+        }
+
+        // 覆蓋後清除舊版本不再使用的檔案（例如分塊數變少、單檔改拆檔）
+        for (const old of oldMembers) {
+          if (written.has(old.name)) continue;
+          try {
+            await deleteMember(old);
+          } catch (err) {
+            log(`清除舊檔 ${old.name} 失敗：${err.message}`, "error");
+          }
+        }
       }
+    } finally {
+      endTransfer();
     }
     els.fileInput.value = "";
     await navigate(currentPath);
   }
 
-  async function deleteFile(item) {
-    if (!getToken()) return;
-    if (!confirm(`確定要刪除「${item.name}」嗎？此操作會在 repository 產生一筆 commit。`)) return;
-    try {
-      await api(item.path, {
+  async function uploadChunked(file, shaByName, written, signal) {
+    const total = Math.ceil(file.size / CONFIG.chunkBytes);
+    const parts = [];
+    for (let i = 0; i < total; i++) {
+      if (signal.aborted) throw abortError();
+      const slice = file.slice(i * CONFIG.chunkBytes, Math.min(file.size, (i + 1) * CONFIG.chunkBytes));
+      const name = partName(file.name, i);
+      setTransfer(`上傳 ${file.name}：第 ${i + 1} / 共 ${total} 塊`);
+      const sha256 = await sha256Hex(await slice.arrayBuffer());
+      const path = `${currentPath}/${name}`;
+      await putContent(path, await readAsBase64(slice), `Upload ${path} via data.html`, shaByName.get(name), signal);
+      written.add(name);
+      parts.push({ name, size: slice.size, sha256 });
+    }
+
+    // 全部分塊成功後才寫入 manifest，沒有 manifest 的分塊視為殘留
+    const manifestName = `${file.name}.manifest.json`;
+    const manifestPath = `${currentPath}/${manifestName}`;
+    const manifest = { version: 1, name: file.name, size: file.size, chunkSize: CONFIG.chunkBytes, parts };
+    setTransfer(`寫入 manifest…`);
+    await putContent(
+      manifestPath,
+      textToBase64(JSON.stringify(manifest, null, 2)),
+      `Upload ${manifestPath} via data.html`,
+      shaByName.get(manifestName),
+      signal
+    );
+    written.add(manifestName);
+  }
+
+  async function deleteMember(member) {
+    await withRetry(() =>
+      api(member.path, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          message: `Delete ${item.path} via data.html`,
-          sha: item.sha,
+          message: `Delete ${member.path} via data.html`,
+          sha: member.sha,
           branch: CONFIG.branch,
         }),
-      });
+      })
+    );
+  }
+
+  // 刪除項目：分塊檔案組會先刪 manifest，再刪分塊，中途失敗時不會留下損壞的 manifest
+  async function deleteItem(item) {
+    for (const member of item.members || [item]) await deleteMember(member);
+  }
+
+  async function deleteFile(item) {
+    if (!getToken()) return;
+    const extra = item.members ? `（共 ${item.members.length} 個檔案）` : "";
+    if (!confirm(`確定要刪除「${item.name}」${extra}嗎？此操作會在 repository 產生 commit。`)) return;
+    try {
+      await deleteItem(item);
       log(`已刪除 ${item.name}`, "success");
       await navigate(currentPath);
     } catch (err) {
@@ -420,15 +783,7 @@
     for (const item of targets) {
       log(`刪除中（${successCount + failCount + 1}/${targets.length}）：${item.name}…`);
       try {
-        await api(item.path, {
-          method: "DELETE",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            message: `Delete ${item.path} via data.html`,
-            sha: item.sha,
-            branch: CONFIG.branch,
-          }),
-        });
+        await deleteItem(item);
         successCount++;
         log(`已刪除 ${item.name}`, "success");
       } catch (err) {
@@ -463,6 +818,9 @@
   });
 
   els.refreshBtn.addEventListener("click", () => navigate(currentPath));
+  els.transferCancel.addEventListener("click", () => {
+    if (activeController) activeController.abort();
+  });
   els.deleteSelectedBtn.addEventListener("click", deleteSelectedFiles);
   els.selectAllCheckbox.addEventListener("change", () => {
     const checked = els.selectAllCheckbox.checked;
